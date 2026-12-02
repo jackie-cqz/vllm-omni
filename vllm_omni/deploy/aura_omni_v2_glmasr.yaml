@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+base_config: aura_omni_v2.yaml
+pipeline: aura_omni_glmasr
+stages:
+  - stage_id: 0
+    model: zai-org/GLM-ASR-Nano-2512
+    limit_mm_per_prompt: {audio: 1}

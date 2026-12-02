@@ -319,8 +319,8 @@ class AuraDuplexPlugin(DuplexModelPlugin):
         if mm and (not has_audio or (not is_speech and near_silent)):
             n = max(1600, int(sample_rate_hz) // 10)
             wav = np.linspace(1e-4, -1e-4, n, dtype=np.float32)
-            has_audio = True
-        if not has_audio and not mm:
+            is_speech = False
+        elif not has_audio:
             raise ValueError("AURA duplex commit requires audio and/or video_frames")
         system_prompt = runtime_config.get("aura_system_prompt", self._default_system_prompt())
         two_token = bool(runtime_config.get("aura_two_token", self._profile is AURA_V2))
@@ -354,28 +354,28 @@ class AuraDuplexPlugin(DuplexModelPlugin):
         if mm:
             additional_information["deferred_multi_modal_data"] = mm
 
-        asr_prompt = (
-            "<|im_start|>user\n"
-            "<|audio_start|><|audio_pad|><|audio_end|>"
-            "Please transcribe this speech.<|im_end|>\n"
-            "<|im_start|>assistant\n"
-        )
-        multi_modal_data: dict[str, object] = {}
-        if has_audio:
-            multi_modal_data["audio"] = (wav, sample_rate_hz)
-        # Never submit an empty decoder prompt: Stage0 always needs the ASR pad
-        # when audio (or a vision-driven pad) is present.
-        prompt: dict[str, Any] = {
-            "prompt": asr_prompt if has_audio else "",
-            "multi_modal_data": multi_modal_data,
-            "additional_information": additional_information,
-        }
+        prompt = self._asr_prompt(wav, sample_rate_hz)
+        prompt["additional_information"] = additional_information
         if is_speech:
             # A new utterance drops results of a batch that never got its
             # follow-up (round cap, or the user spoke over the tools).
             prompt["_aura_tool_pending_consumed"] = True
             prompt["_aura_tool_rounds"] = 0
         return DuplexAppendPlan(prompt=prompt)
+
+    def _asr_prompt(self, wav: np.ndarray, sample_rate_hz: int) -> dict[str, Any]:
+        model_config = self._entry_model_config
+        if model_config is not None and model_config.hf_config.model_type == "glmasr":
+            from vllm_omni.model_executor.models.glmasr.prompt import build_glmasr_prompt
+
+            return dict(build_glmasr_prompt(model_config, wav, sample_rate_hz))
+        asr_prompt = (
+            "<|im_start|>user\n"
+            "<|audio_start|><|audio_pad|><|audio_end|>"
+            "Please transcribe this speech.<|im_end|>\n"
+            "<|im_start|>assistant\n"
+        )
+        return {"prompt": asr_prompt, "multi_modal_data": {"audio": (wav, sample_rate_hz)}}
 
     def _plan_tool_followup(
         self, *, request_id: str, fence: DuplexFence, runtime_config: dict[str, object]
@@ -435,15 +435,8 @@ class AuraDuplexPlugin(DuplexModelPlugin):
             value = runtime_config.get(key)
             if value is not None:
                 additional_information[key] = value
-        asr_prompt = (
-            "<|im_start|>user\n"
-            "<|audio_start|><|audio_pad|><|audio_end|>"
-            "Please transcribe this speech.<|im_end|>\n"
-            "<|im_start|>assistant\n"
-        )
         prompt: dict[str, Any] = {
-            "prompt": asr_prompt,
-            "multi_modal_data": {"audio": (wav, sample_rate_hz)},
+            **self._asr_prompt(wav, sample_rate_hz),
             "additional_information": additional_information,
             # Popped by runtime_patch_for_submitted_prompt once this submits.
             "_aura_tool_pending_consumed": True,
@@ -501,7 +494,9 @@ class AuraDuplexPlugin(DuplexModelPlugin):
             is_effectively_silent,
         )
 
-        text = _normalize_asr_transcript(_extract_text(output))
+        text = _extract_text(output)
+        if self._entry_model_config is None or self._entry_model_config.hf_config.model_type != "glmasr":
+            text = _normalize_asr_transcript(text)
         if not text or is_effectively_silent(text):
             return None
         return text

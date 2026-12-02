@@ -51,6 +51,7 @@ from vllm_omni.model_executor.models.audex.pipeline import (
 from vllm_omni.model_executor.models.audio8_tts.pipeline import AUDIO8_TTS_PIPELINE
 from vllm_omni.model_executor.models.auk.pipeline import AUK_PIPELINE
 from vllm_omni.model_executor.models.aura_omni.pipeline import (
+    AURA_OMNI_GLMASR_PIPELINE,
     AURA_OMNI_JUDGED_PIPELINE,
     AURA_OMNI_PIPELINE,
 )
@@ -93,6 +94,7 @@ from vllm_omni.model_executor.models.indextts2.pipeline import (
 )
 from vllm_omni.model_executor.models.joyai_vl_interaction.pipeline import (
     JOYAI_VL_INTERACTION_ASR_PIPELINE,
+    JOYAI_VL_INTERACTION_GLMASR_PIPELINE,
     JOYAI_VL_INTERACTION_PIPELINE,
 )
 from vllm_omni.model_executor.models.kimi_audio.pipeline import KIMI_AUDIO_PIPELINE
@@ -183,6 +185,7 @@ OMNI_PIPELINES: dict[str, PipelineConfig | PipelineResolverFunc] = {
     "audex_tts": AUDEX_TTS_PIPELINE,
     "auk": AUK_PIPELINE,
     "aura_omni": AURA_OMNI_PIPELINE,
+    "aura_omni_glmasr": AURA_OMNI_GLMASR_PIPELINE,
     # Opt-in: only reachable through deploy/aura_omni_judged.yaml (``pipeline:`` key).
     "aura_omni_judged": AURA_OMNI_JUDGED_PIPELINE,
     "bagel": BAGEL_PIPELINE,
@@ -225,6 +228,7 @@ OMNI_PIPELINES: dict[str, PipelineConfig | PipelineResolverFunc] = {
     "indextts2_5": INDEXTTS25_PIPELINE,
     "joyai_vl_interaction": JOYAI_VL_INTERACTION_PIPELINE,
     "joyai_vl_interaction_asr": JOYAI_VL_INTERACTION_ASR_PIPELINE,
+    "joyai_vl_interaction_glmasr": JOYAI_VL_INTERACTION_GLMASR_PIPELINE,
     "kimi_audio": KIMI_AUDIO_PIPELINE,
     "lance": LANCE_PIPELINE,
     "lfm3_audio": LFM3_AUDIO_PIPELINE,

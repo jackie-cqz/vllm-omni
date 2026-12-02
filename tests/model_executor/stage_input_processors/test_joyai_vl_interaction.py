@@ -129,6 +129,21 @@ def test_asr_to_joyai_combines_transcript_with_deferred_visuals() -> None:
         assert actual_res == [expected]
 
 
+def test_glmasr_to_joyai_preserves_transcript_and_deferred_frame():
+    transcript = "Language models  can say <asr_text>."
+    metadata = make_stage_metadata(
+        custom_process_input_func=joyai_bridge.glmasr_to_joyai, requires_multimodal_data=True
+    )
+    (result,) = StageEngineCoreClient.process_engine_inputs(
+        metadata,
+        SimpleNamespace(model_config=None),
+        [SimpleNamespace(outputs=[SimpleNamespace(text="", cumulative_text=transcript)])],
+        prompt={"additional_information": {"deferred_multi_modal_data": {"image": ["frame"]}}},
+    )
+    assert f"{USER_QUERY_HEADER}\n{transcript}{_IMAGE}" in result["prompt"]
+    assert result["multi_modal_data"] == {"image": ["frame"]}
+
+
 def test_asr_handoff_preserves_session_prompt_and_checks_final_budget(monkeypatch):
     monkeypatch.setattr(
         joyai_bridge,

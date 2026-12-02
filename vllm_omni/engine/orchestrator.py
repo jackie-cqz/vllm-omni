@@ -3075,7 +3075,11 @@ class OrchestratorBase:
         return apply_omni_final_stage_metadata(request, req_state.final_stage_id)
 
     def _next_stage_input_is_tokens(self, next_input: Any) -> bool:
-        return isinstance(next_input, dict) and "prompt_token_ids" in next_input
+        # Tokenized multimodal prompts still need the stage renderer to expand
+        # placeholders and build encoder features from the attached raw media.
+        return (
+            isinstance(next_input, dict) and "prompt_token_ids" in next_input and not next_input.get("multi_modal_data")
+        )
 
     async def _build_next_stage_request(
         self,

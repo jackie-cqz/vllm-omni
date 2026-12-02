@@ -110,6 +110,18 @@ added to the matching user history item, so later camera observations retain the
 spoken task. Text/video-only turns bypass ASR on this deployment. The final
 expanded prompt is checked against JoyAI's context budget after transcription.
 
+To use GLM-ASR-Nano-2512 for the microphone transcript, select
+`vllm_omni/deploy/joyai_vl_interaction_glmasr_duplex.yaml` in the command above.
+For Chat Completions, select `vllm_omni/deploy/joyai_vl_interaction_glmasr.yaml`
+and send a user message with an `input_audio` part and optional images.
+Both profiles serve JoyAI responses. Speech enters at GLM-ASR and its
+transcript reaches JoyAI together with the visual inputs. Requests carrying
+only text or images enter at JoyAI directly. The turn profile supplies the
+GLM-ASR transcription instruction for audio messages without text.
+The bundled CUDA profiles place all four stages on one GPU and reserve
+`gpu_memory_utilization: 0.16` for GLM-ASR. Use an 80 GB GPU for the
+single-device layout or distribute the stages across multiple GPUs.
+
 Speech output on this profile uses complete stage outputs (`async_chunk: false`)
 for both spoken (ASR → JoyAI) and bypassed text/video observations. This trades
 first-packet streaming for a fail-closed cancellation and reconnect boundary;

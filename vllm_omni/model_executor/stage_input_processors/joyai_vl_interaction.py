@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
-"""Build JoyAI inputs from Qwen3-ASR transcripts and Qwen3-TTS Talker inputs from JoyAI actions."""
+"""Build JoyAI inputs from ASR transcripts and Qwen3-TTS Talker inputs from JoyAI actions."""
 
 from collections.abc import Sequence
+from functools import partial
 from typing import Any
 
 from vllm.outputs import RequestOutput
@@ -175,8 +176,9 @@ def asr_to_joyai(
     requires_multimodal_data: bool = True,
     *,
     target_model_config: Any = None,
+    qwen_asr_markup: bool = True,
 ) -> list[dict[str, Any]]:
-    """Build JoyAI prompts from Qwen3-ASR transcripts and the deferred image/video inputs;
+    """Build JoyAI prompts from transcripts and the deferred image/video inputs;
     ``additional_information["joyai_system_prompt"]`` overrides the default system prompt."""
     request_prompts = prompt if isinstance(prompt, list) else [prompt] * len(source_outputs)
     joyai_inputs: list[dict[str, Any]] = []
@@ -188,7 +190,9 @@ def asr_to_joyai(
         delegation_context = additional_info.get("joyai_delegation_context")
         if delegation_context is not None and not isinstance(delegation_context, str):
             raise OmniClientError("joyai_delegation_context must be a string")
-        transcript = _clean_qwen3_asr_transcript(_extract_completed_action_text(asr_output))
+        transcript = _extract_completed_action_text(asr_output)
+        if qwen_asr_markup:
+            transcript = _clean_qwen3_asr_transcript(transcript)
         deferred = additional_info.get("deferred_multi_modal_data") or {}
         visual_inputs = {modality: deferred[modality] for modality in ("image", "video") if deferred.get(modality)}
         user_turn = f"{USER_QUERY_HEADER}\n{transcript}" if transcript else ""
@@ -261,6 +265,10 @@ def asr_to_joyai(
             joyai_input["cache_salt"] = request_prompt["cache_salt"]
         joyai_inputs.append(joyai_input)
     return joyai_inputs
+
+
+# GLM-ASR emits the transcript directly. Preserve its text in the JoyAI prompt.
+glmasr_to_joyai = partial(asr_to_joyai, qwen_asr_markup=False)
 
 
 def _talker_handoff_flags(prompt: object) -> tuple[bool, bool, bool]:

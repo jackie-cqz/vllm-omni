@@ -48,6 +48,10 @@ it was asked to watch for appears. It also emits tool calls; see
 [`recipes/AURA/AURA_v2-H200.md`](../../../recipes/AURA/AURA_v2-H200.md).
 Design: [`docs/design/aura_v2_duplex.md`](../../../docs/design/aura_v2_duplex.md).
 
+To use GLM-ASR-Nano-2512 for AURA_v2 transcription, select
+`vllm_omni/deploy/aura_omni_v2_glmasr.yaml` in the one-GPU command.
+The profile inherits the H200 deployment's per-stage memory budgets.
+
 ## AURA v1
 
 ### Duplex Realtime (only supported online path)
@@ -80,6 +84,10 @@ vllm serve aurateam/AURA \
 Connect clients to `/v1/realtime?duplex=1`. Silent Stage1 outputs gate TTS (no
 audio for that turn). Overlapped input and vision-follow are AURA duplex
 capabilities.
+
+For GLM-ASR-Nano-2512, use an overlay that extends
+`vllm_omni/deploy/aura_omni_glmasr.yaml` and enables `async_chunk: true`
+for the TTS handoff.
 
 ### Browser UI
 

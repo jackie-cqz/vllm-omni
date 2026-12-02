@@ -99,14 +99,27 @@ AURA_OMNI_PIPELINE = PipelineConfig(
 )
 
 
+_ASR, _AURA, _TALKER, _CODE2WAV = AURA_OMNI_PIPELINE.stages
+
+AURA_OMNI_GLMASR_PIPELINE = replace(
+    AURA_OMNI_PIPELINE,
+    model_type="aura_omni_glmasr",
+    model_arch="GlmAsrForConditionalGeneration",
+    default_deploy_config_name="aura_omni_glmasr.yaml",
+    stages=(
+        replace(_ASR, model_arch="GlmAsrForConditionalGeneration"),
+        replace(_AURA, custom_process_input_func=f"{_AURA_PROC}.glmasr2aura"),
+        _TALKER,
+        _CODE2WAV,
+    ),
+)
+
 # Opt-in variant: a response-judge stage between ASR and AURA. A turn that
 # needs no reply (backchannel, cough, noise, side talk) ends at the judge;
 # AURA and TTS do not run. The judge model is set by the deploy config
 # (``deploy/aura_omni_judged.yaml``); the default ``aura_omni`` pipeline above
 # is unchanged and loads no judge. The other stages are the ones above, shifted
 # by one.
-_ASR, _AURA, _TALKER, _CODE2WAV = AURA_OMNI_PIPELINE.stages
-
 AURA_OMNI_JUDGED_PIPELINE = PipelineConfig(
     model_type="aura_omni_judged",
     default_deploy_config_name="aura_omni_judged.yaml",

@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import base64
+from io import BytesIO
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PIL import Image
 from vllm.sampling_params import SamplingParams
 
 from vllm_omni.engine.duplex.config import DuplexSessionConfig
@@ -181,12 +183,66 @@ def test_plan_append_commit_builds_stage0_prompt() -> None:
     assert "prompt_token_ids" not in plan.prompt
 
 
+@pytest.mark.parametrize("turn", ["speech", "vision", "tool_followup"])
+def test_glmasr_turn_uses_entry_config_and_preserves_transcript(monkeypatch, turn):
+    from vllm_omni.model_executor.models.glmasr import prompt as glm_prompt
+
+    plugin = AuraDuplexPlugin(_encode_audio)
+    model_config = SimpleNamespace(hf_config=SimpleNamespace(model_type="glmasr"))
+    plugin.configure_entry_model(model_config)
+    samples = np.ones(800, dtype="<f4")
+
+    def build_prompt(config, waveform, sample_rate):
+        assert config is model_config
+        assert sample_rate == 16000
+        if turn == "speech":
+            np.testing.assert_array_equal(waveform, samples)
+        else:
+            assert waveform.size >= 1600
+        return {"prompt_token_ids": [59260], "multi_modal_data": {"audio": waveform}}
+
+    monkeypatch.setattr(glm_prompt, "build_glmasr_prompt", build_prompt)
+    if turn == "speech":
+        payload = {
+            "type": "audio",
+            "format": "pcm_f32le",
+            "sample_rate_hz": 16000,
+            "audio": base64.b64encode(samples.tobytes()).decode("ascii"),
+            "aura_turn_commit": True,
+        }
+    elif turn == "vision":
+        frame = BytesIO()
+        Image.new("RGB", (8, 8)).save(frame, format="PNG")
+        payload = {"type": "video", "video_frames": [base64.b64encode(frame.getvalue()).decode("ascii")]}
+    else:
+        payload = {"type": "conversation"}
+    plan = plugin.plan_append(
+        request_id="req",
+        fence=DuplexFence("sess", epoch=0, turn_id=1),
+        session_config={},
+        runtime_config={"aura_tool_pending": [{"output": "done"}]} if turn == "tool_followup" else {},
+        seq=1,
+        turn_seq=1,
+        payload=payload,
+        final=True,
+        sampling_params=SamplingParams(max_tokens=8),
+    )
+    assert plan.prompt["prompt_token_ids"] == [59260]
+    info = plan.prompt["additional_information"]
+    assert info["is_speech"] is (turn == "speech")
+    assert set(plan.prompt["multi_modal_data"]) == {"audio"}
+    if turn == "vision":
+        [(frames, _)] = info["deferred_multi_modal_data"]["video"]
+        assert frames.shape == (2, 8, 8, 3)
+    text = "Language models  change."
+    output = SimpleNamespace(outputs=[SimpleNamespace(text=text)])
+    assert plugin.user_transcript(stage_id=0, output=output, prompt=plan.prompt, finished=True) == (
+        text if turn == "speech" else None
+    )
+
+
 def test_video_frames_to_mm_packs_one_video() -> None:
     """Two JPEG frames are one video clip, not two image items."""
-    from io import BytesIO
-
-    from PIL import Image
-
     from vllm_omni.model_executor.models.aura_omni.duplex.plugin import _video_frames_to_mm
 
     frames: list[str] = []
@@ -205,10 +261,6 @@ def test_video_frames_to_mm_packs_one_video() -> None:
 
 def test_plan_append_vision_empty_audio_never_leaves_empty_prompt() -> None:
     """Frames + empty/near-silent audio must still get a Stage0 ASR pad."""
-    from io import BytesIO
-
-    from PIL import Image
-
     plugin = AuraDuplexPlugin(_encode_audio)
     img = Image.new("RGB", (32, 32), (8, 16, 24))
     buf = BytesIO()
@@ -243,6 +295,7 @@ def test_plan_append_vision_empty_audio_never_leaves_empty_prompt() -> None:
             final=True,
             sampling_params=SamplingParams(max_tokens=8),
         )
+        assert plan.prompt["additional_information"]["is_speech"] is False
         assert plan.prompt.get("prompt"), f"{name}: Stage0 prompt must be non-empty"
         assert "audio" in plan.prompt["multi_modal_data"], f"{name}: padded audio required"
         assert "deferred_multi_modal_data" in plan.prompt["additional_information"]

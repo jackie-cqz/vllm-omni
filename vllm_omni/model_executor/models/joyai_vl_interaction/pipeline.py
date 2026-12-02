@@ -120,3 +120,16 @@ JOYAI_VL_INTERACTION_ASR_PIPELINE = PipelineConfig(
         ),
     ),
 )
+
+_ASR, _JOYAI_WITH_ASR, *_TTS = JOYAI_VL_INTERACTION_ASR_PIPELINE.stages
+JOYAI_VL_INTERACTION_GLMASR_PIPELINE = replace(
+    JOYAI_VL_INTERACTION_ASR_PIPELINE,
+    model_type="joyai_vl_interaction_glmasr",
+    model_arch="GlmAsrForConditionalGeneration",
+    default_deploy_config_name="joyai_vl_interaction_glmasr.yaml",
+    stages=(
+        replace(_ASR, model_arch="GlmAsrForConditionalGeneration"),
+        replace(_JOYAI_WITH_ASR, custom_process_input_func=f"{_JOYAI_INPUT_PROCESSOR}.glmasr_to_joyai"),
+        *_TTS,
+    ),
+)

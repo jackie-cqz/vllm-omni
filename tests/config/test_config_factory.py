@@ -4125,6 +4125,18 @@ class TestCLIOverrideFlow:
 
 
 class TestAuraOmniDeploy:
+    @pytest.mark.parametrize("filename", ["aura_omni_glmasr.yaml", "aura_omni_v2_glmasr.yaml"])
+    def test_glmasr_profile_resolves_checkpoint_and_text_handoff(self, filename):
+        path = get_deploy_config_path(filename)
+        deploy = load_deploy_config(path)
+        pipeline = resolve_pipeline_config(deploy.pipeline)
+        stages, _ = StageConfigFactory._create_legacy_from_registry(pipeline, cli_overrides={}, deploy_config_path=path)
+
+        assert stages[0].yaml_engine_args["model"] == "zai-org/GLM-ASR-Nano-2512"
+        assert stages[0].yaml_engine_args["model_arch"] == "GlmAsrForConditionalGeneration"
+        assert stages[1].custom_process_input_func.endswith(".glmasr2aura")
+        assert [stage.model_stage for stage in stages] == ["asr", "aura", "qwen3_tts", "code2wav"]
+
     def test_aura_omni_deploy_forces_pipeline_override(self):
         deploy_path = Path(get_deploy_config_path("aura_omni.yaml"))
         deploy = load_deploy_config(deploy_path)

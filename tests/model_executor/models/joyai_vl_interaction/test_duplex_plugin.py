@@ -57,6 +57,7 @@ from vllm_omni.model_executor.models.joyai_vl_interaction.duplex.sentence_tts im
 )
 from vllm_omni.model_executor.models.joyai_vl_interaction.pipeline import (
     JOYAI_VL_INTERACTION_ASR_PIPELINE,
+    JOYAI_VL_INTERACTION_GLMASR_PIPELINE,
     JOYAI_VL_INTERACTION_PIPELINE,
 )
 from vllm_omni.model_executor.stage_input_processors.joyai_vl_interaction import asr_to_joyai, joyai_action_to_tts
@@ -2445,6 +2446,50 @@ def test_asr_handoff_rebudgets_history_and_handles_empty_transcript(monkeypatch,
         len(plugin.processor(text=[result["prompt"]], images=result["multi_modal_data"]["image"])["input_ids"][0])
         <= plugin.max_model_len - 64
     )
+
+
+def test_glmasr_duplex_handoff_and_client_transcript_match(monkeypatch):
+    from vllm_omni.model_executor.models.glmasr import prompt as glm_prompt
+    from vllm_omni.model_executor.stage_input_processors import joyai_vl_interaction as bridge
+
+    plugin = JoyAIDuplexPlugin(lambda *args: "")
+    plugin.configure_pipeline(JOYAI_VL_INTERACTION_GLMASR_PIPELINE)
+    entry_model_config = SimpleNamespace(model="local/glmasr")
+    plugin.configure_entry_model(entry_model_config)
+    plugin.processor = Processor()
+    plugin.max_images = 2
+    plugin.max_model_len = 8192
+    monkeypatch.setattr(bridge, "cached_processor_from_config", lambda config: plugin.processor)
+
+    def build_prompt(model_config, waveform, sample_rate):
+        assert model_config is entry_model_config
+        assert sample_rate == 16000 and waveform.tolist() == [0.25, 0.5]
+        return {"prompt_token_ids": [7, 8], "multi_modal_data": {"audio": (waveform, sample_rate)}}
+
+    monkeypatch.setattr(glm_prompt, "build_glmasr_prompt", build_prompt)
+    plan = plugin.plan_append(
+        request_id="r",
+        fence=DuplexFence("s"),
+        seq=1,
+        turn_seq=1,
+        final=True,
+        runtime_config=plugin.runtime_config_for_update(DuplexSessionConfig(), {}),
+        session_config={"joyai_frames": [frame("blue")]},
+        payload={
+            "audio": base64.b64encode(struct.pack("<ff", 0.25, 0.5)).decode(),
+            "format": "pcm_f32le",
+            "sample_rate_hz": 16000,
+        },
+        sampling_params=SamplingParams(max_tokens=64),
+    )
+    assert plan.prompt["prompt_token_ids"] == [7, 8] and "prompt" not in plan.prompt
+    transcript = "Language models  can say <asr_text>."
+    output = SimpleNamespace(outputs=[SimpleNamespace(text=transcript)])
+    (joyai_input,) = bridge.glmasr_to_joyai([output], plan.prompt)
+    assert transcript in joyai_input["prompt"]
+    assert joyai_input["multi_modal_data"]["image"][0].getpixel((0, 0)) == (0, 0, 255)
+    assert plugin.user_transcript(stage_id=0, output=output, prompt=plan.prompt, finished=True) == transcript
+    assert plugin.user_transcript(stage_id=0, output=output, prompt=plan.prompt, finished=False) is None
 
 
 @pytest.mark.asyncio

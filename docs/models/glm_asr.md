@@ -41,3 +41,17 @@ if __name__ == "__main__":
     finally:
         omni.close()
 ```
+
+## Use as the input stage for JoyAI or AURA
+
+Select the ASR model through the deployment profile. For JoyAI turn mode,
+pass `--deploy-config vllm_omni/deploy/joyai_vl_interaction_glmasr.yaml` to
+the JoyAI server. Requests carrying audio enter at GLM-ASR. Text and image
+requests without audio enter at JoyAI directly. In mixed requests JoyAI
+receives the transcript and the original visual input.
+
+For duplex, select `joyai_vl_interaction_glmasr_duplex.yaml`,
+`aura_omni_glmasr.yaml` or `aura_omni_v2_glmasr.yaml` from the deploy
+directory with the corresponding conversation model. These profiles select
+GLM-ASR for whole-turn transcription. The standalone GLM-ASR service accepts
+file uploads independently of a duplex session.

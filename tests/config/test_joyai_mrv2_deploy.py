@@ -12,6 +12,7 @@ from vllm_omni.config.stage_config import (
 )
 from vllm_omni.model_executor.models.joyai_vl_interaction.pipeline import (
     JOYAI_VL_INTERACTION_ASR_PIPELINE,
+    JOYAI_VL_INTERACTION_GLMASR_PIPELINE,
     JOYAI_VL_INTERACTION_PIPELINE,
 )
 from vllm_omni.platforms import current_omni_platform
@@ -43,6 +44,24 @@ def test_joyai_runner_and_transport_contract(monkeypatch, platform, asr, duplex)
     if asr:
         assert pipeline.stages[0].bypass_without_modalities == ("audio",)
         assert stages[1].custom_process_input_func.endswith(".asr_to_joyai")
+
+
+@pytest.mark.parametrize("duplex", [False, True], ids=["turn", "duplex"])
+def test_glmasr_profile_resolves_model_and_preserves_joyai_ownership(monkeypatch, duplex):
+    monkeypatch.setattr(current_omni_platform, "device_name", "cuda")
+    name = "joyai_vl_interaction_glmasr" + ("_duplex" if duplex else "") + ".yaml"
+    deploy = _apply_platform_overrides(load_deploy_config(get_deploy_config_path(name)), platform="cuda")
+    pipeline = JOYAI_VL_INTERACTION_GLMASR_PIPELINE
+    assert deploy.pipeline == pipeline.model_type
+    asr, joyai, *_ = merge_pipeline_deploy(pipeline, deploy)
+    assert asr.yaml_engine_args["model"] == "zai-org/GLM-ASR-Nano-2512"
+    assert asr.yaml_engine_args["model_arch"] == "GlmAsrForConditionalGeneration"
+    assert asr.yaml_engine_args["limit_mm_per_prompt"] == {"audio": 1}
+    assert asr.yaml_engine_args["gpu_memory_utilization"] == 0.16
+    assert asr.yaml_engine_args["use_v2_model_runner"] is True
+    assert asr.yaml_engine_args["session_mode"] == ("duplex" if duplex else "turn")
+    assert not asr.is_comprehension and joyai.is_comprehension
+    assert joyai.custom_process_input_func.endswith(".glmasr_to_joyai")
 
 
 @pytest.mark.parametrize("v1_stages", [(0,), (1,), (2,), (0, 1, 2)])

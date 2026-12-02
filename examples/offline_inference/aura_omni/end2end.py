@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
 """Offline AURA Omni example.
 
 The native AURA pipeline is:
@@ -13,7 +13,7 @@ combines that transcript with the original visual payload for AURA.
 from __future__ import annotations
 
 import os
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import soundfile as sf
@@ -30,6 +30,9 @@ from vllm_omni.model_executor.stage_input_processors.aura_omni import (
     default_qwen3_tts_ref_audio_path,
 )
 
+if TYPE_CHECKING:
+    from vllm.config import ModelConfig
+
 SEED = 42
 DEFAULT_MODEL = "aurateam/AURA"
 DEFAULT_DEPLOY_CONFIG = "vllm_omni/deploy/aura_omni.yaml"
@@ -40,7 +43,7 @@ class QueryResult(NamedTuple):
     limit_mm_per_prompt: dict[str, int]
 
 
-def _load_audio(audio_path: str | None, sampling_rate: int) -> tuple[np.ndarray, int]:
+def _load_audio(audio_path: str | None, sampling_rate: int | None) -> tuple[np.ndarray, int]:
     if audio_path:
         if not os.path.exists(audio_path):
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
@@ -58,7 +61,19 @@ def _load_video(video_path: str | None, num_frames: int) -> list[np.ndarray]:
     return VideoAsset(name="baby_reading", num_frames=num_frames).np_ndarrays
 
 
-def build_query(args) -> QueryResult:
+def build_query(args, asr_config: ModelConfig | None = None) -> QueryResult:
+    if asr_config is not None and asr_config.hf_config.model_type == "glmasr":
+        from vllm_omni.model_executor.models.glmasr.prompt import build_glmasr_prompt
+
+        audio, sample_rate = _load_audio(args.audio_path, None)
+        inputs = dict(build_glmasr_prompt(asr_config, audio, sample_rate))
+        inputs["additional_information"] = {
+            **_stage_options(args),
+            "deferred_multi_modal_data": {"video": _load_video(args.video_path, args.num_frames)},
+        }
+        return QueryResult(inputs=inputs, limit_mm_per_prompt={"audio": 1})
+
+    # Keep the Qwen3-ASR example's request layout for its existing deploys.
     prompt = (
         "<|im_start|>user\n"
         "<|audio_start|><|audio_pad|><|audio_end|>"
@@ -74,20 +89,24 @@ def build_query(args) -> QueryResult:
                 "audio": audio_data,
                 "video": video_frames,
             },
-            "additional_information": {
-                "aura_system_prompt": args.aura_system_prompt,
-                "tts_task_type": args.tts_task_type,
-                "tts_language": args.tts_language,
-                "tts_speaker": args.tts_speaker,
-                "tts_instruct": args.tts_instruct,
-                "tts_ref_audio": args.tts_ref_audio,
-                "tts_ref_text": args.tts_ref_text,
-                "tts_x_vector_only_mode": args.tts_x_vector_only_mode,
-                "tts_pass_token_ids": args.tts_pass_token_ids,
-            },
+            "additional_information": _stage_options(args),
         },
         limit_mm_per_prompt={"audio": 1, "video": 1},
     )
+
+
+def _stage_options(args) -> dict:
+    return {
+        "aura_system_prompt": args.aura_system_prompt,
+        "tts_task_type": args.tts_task_type,
+        "tts_language": args.tts_language,
+        "tts_speaker": args.tts_speaker,
+        "tts_instruct": args.tts_instruct,
+        "tts_ref_audio": args.tts_ref_audio,
+        "tts_ref_text": args.tts_ref_text,
+        "tts_x_vector_only_mode": args.tts_x_vector_only_mode,
+        "tts_pass_token_ids": args.tts_pass_token_ids,
+    }
 
 
 def build_sampling_params() -> list[SamplingParams]:
@@ -162,19 +181,15 @@ def main(args) -> None:
     print("=" * 20, "\n", f"vllm version: {vllm.__version__}", "\n", "=" * 20)
     os.makedirs(args.output_dir, exist_ok=True)
 
-    query = build_query(args)
-    prompts = [query.inputs for _ in range(args.num_prompts)]
-    if args.modalities:
-        modalities = [item.strip() for item in args.modalities.split(",") if item.strip()]
-        for prompt in prompts:
-            prompt["modalities"] = modalities
-
-    omni_kwargs = vars(args).copy()
-    omni_kwargs["model"] = args.model
-    omni = Omni(**omni_kwargs)
-    sampling_params_list = build_sampling_params()[: omni.num_stages]
-
+    omni = Omni(**vars(args))
     try:
+        query = build_query(args, omni.engine.stage_vllm_configs[0].model_config)
+        prompts = [query.inputs for _ in range(args.num_prompts)]
+        if args.modalities:
+            modalities = [item.strip() for item in args.modalities.split(",") if item.strip()]
+            for prompt in prompts:
+                prompt["modalities"] = modalities
+        sampling_params_list = build_sampling_params()[: omni.num_stages]
         for stage_outputs in omni.generate(prompts, sampling_params_list):
             save_stage_output(stage_outputs, args.output_dir)
     finally:
