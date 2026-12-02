@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+# Turn-commit speech input with the same response buffering as the ASR duplex profile.
+base_config: joyai_vl_interaction_glmasr.yaml
+session_mode: duplex
+duplex_session:
+  max_sessions: 1
+  max_pending_output_bytes_per_session: 33554432

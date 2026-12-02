@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
+# GLM-ASR speech input for JoyAI. Visual and text requests enter at JoyAI.
+base_config: joyai_vl_interaction_asr.yaml
+pipeline: joyai_vl_interaction_glmasr
+stages:
+  - stage_id: 0
+    model: zai-org/GLM-ASR-Nano-2512
+    limit_mm_per_prompt: {audio: 1}
+platforms:
+  cuda:
+    stages:
+      - stage_id: 0
+        # Account for the audio encoder's warmup and the full 8K KV allocation.
+        gpu_memory_utilization: 0.16

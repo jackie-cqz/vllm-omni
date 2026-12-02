@@ -91,6 +91,7 @@ async def test_preprocess_chat_owns_output_modalities_template_kwarg(
     mocker.patch.object(serving, "_get_supported_speakers", return_value=[])
 
     renderer = mocker.Mock()
+    renderer.model_config.multimodal_config = None
     renderer.tokenizer = None
     renderer.get_tokenizer.return_value = mocker.Mock()
     renderer.render_chat_async = mocker.AsyncMock(return_value=([[]], [{}]))
@@ -120,6 +121,7 @@ async def test_preprocess_chat_owns_output_modalities_template_kwarg(
     )
 
     rendered_chat_params = renderer.render_chat_async.call_args.args[1]
+    request.build_tok_params.assert_called_once_with(renderer.model_config)
     assert rendered_chat_params.chat_template_kwargs["vllm_omni_output_modalities"] == request_modalities
 
 

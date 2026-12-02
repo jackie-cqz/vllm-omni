@@ -73,6 +73,37 @@ Q3_OMNI_ALL_STAGES_HF_CONFIG = Qwen3OmniMoeConfig(enable_audio_output=True)
 Q3_OMNI_THINKER_HF_CONFIG = Qwen3OmniMoeConfig(enable_audio_output=False)
 
 
+@pytest.mark.parametrize("hub_id", [True, False], ids=["hub-id", "local-snapshot"])
+def test_glmasr_checkpoint_resolves_standalone_transcription(tmp_path, monkeypatch, hub_id):
+    checkpoint = {"model_type": "glmasr", "architectures": ["GlmAsrForConditionalGeneration"]}
+    (tmp_path / "config.json").write_text(json.dumps(checkpoint))
+    model = "zai-org/GLM-ASR-Nano-2512" if hub_id else str(tmp_path)
+    if hub_id:
+        # Exercise the same resolver with a hub id without a network fetch.
+        get_config = config_factory_module.get_config
+
+        def read_snapshot(model_id, **kwargs):
+            assert model_id == model
+            return get_config(str(tmp_path), **kwargs)
+
+        monkeypatch.setattr(config_factory_module, "get_config", read_snapshot)
+
+    config = StageConfigFactory.create_from_model(
+        model, trust_remote_code=False, cli_overrides={}, deploy_config_path=None
+    )
+    assert config is not None
+    assert config.pipeline_config.model_type == "glmasr"
+    assert config.pipeline_config.supports_transcription
+    (stage,) = config.stage_configs
+    assert stage.model_config.model == model
+    assert stage.model_config.model_arch == "GlmAsrForConditionalGeneration"
+    assert stage.is_comprehension and stage.requires_multimodal_data
+    assert stage.model_config.limit_mm_per_prompt == {"audio": 1}
+    assert stage.final_output and stage.final_output_type == stage.engine_output_type == "text"
+    assert stage.model_config.default_sampling_params["temperature"] == 0
+    assert stage.model_config.default_sampling_params["detokenize"] is True
+
+
 class TestStageType:
     """Tests for StageType enum."""
 
@@ -4094,6 +4125,18 @@ class TestCLIOverrideFlow:
 
 
 class TestAuraOmniDeploy:
+    @pytest.mark.parametrize("filename", ["aura_omni_glmasr.yaml", "aura_omni_v2_glmasr.yaml"])
+    def test_glmasr_profile_resolves_checkpoint_and_text_handoff(self, filename):
+        path = get_deploy_config_path(filename)
+        deploy = load_deploy_config(path)
+        pipeline = resolve_pipeline_config(deploy.pipeline)
+        stages, _ = StageConfigFactory._create_legacy_from_registry(pipeline, cli_overrides={}, deploy_config_path=path)
+
+        assert stages[0].yaml_engine_args["model"] == "zai-org/GLM-ASR-Nano-2512"
+        assert stages[0].yaml_engine_args["model_arch"] == "GlmAsrForConditionalGeneration"
+        assert stages[1].custom_process_input_func.endswith(".glmasr2aura")
+        assert [stage.model_stage for stage in stages] == ["asr", "aura", "qwen3_tts", "code2wav"]
+
     def test_aura_omni_deploy_forces_pipeline_override(self):
         deploy_path = Path(get_deploy_config_path("aura_omni.yaml"))
         deploy = load_deploy_config(deploy_path)

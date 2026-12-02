@@ -13,7 +13,6 @@ combines that transcript with the original visual payload for AURA.
 from __future__ import annotations
 
 import os
-from typing import NamedTuple
 
 import numpy as np
 import soundfile as sf
@@ -21,6 +20,7 @@ import vllm
 from vllm import SamplingParams
 from vllm.assets.audio import AudioAsset
 from vllm.assets.video import VideoAsset, video_to_ndarrays
+from vllm.config import ModelConfig
 from vllm.multimodal.media.audio import load_audio
 from vllm.utils.argparse_utils import FlexibleArgumentParser
 
@@ -35,12 +35,7 @@ DEFAULT_MODEL = "aurateam/AURA"
 DEFAULT_DEPLOY_CONFIG = "vllm_omni/deploy/aura_omni.yaml"
 
 
-class QueryResult(NamedTuple):
-    inputs: dict
-    limit_mm_per_prompt: dict[str, int]
-
-
-def _load_audio(audio_path: str | None, sampling_rate: int) -> tuple[np.ndarray, int]:
+def _load_audio(audio_path: str | None, sampling_rate: int | None) -> tuple[np.ndarray, int]:
     if audio_path:
         if not os.path.exists(audio_path):
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
@@ -58,36 +53,36 @@ def _load_video(video_path: str | None, num_frames: int) -> list[np.ndarray]:
     return VideoAsset(name="baby_reading", num_frames=num_frames).np_ndarrays
 
 
-def build_query(args) -> QueryResult:
-    prompt = (
-        "<|im_start|>user\n"
-        "<|audio_start|><|audio_pad|><|audio_end|>"
-        "Please transcribe this speech and use the video context to decide whether a reply is needed.<|im_end|>\n"
-        "<|im_start|>assistant\n"
-    )
-    audio_data = _load_audio(args.audio_path, args.sampling_rate)
-    video_frames = _load_video(args.video_path, args.num_frames)
-    return QueryResult(
-        inputs={
-            "prompt": prompt,
-            "multi_modal_data": {
-                "audio": audio_data,
-                "video": video_frames,
-            },
-            "additional_information": {
-                "aura_system_prompt": args.aura_system_prompt,
-                "tts_task_type": args.tts_task_type,
-                "tts_language": args.tts_language,
-                "tts_speaker": args.tts_speaker,
-                "tts_instruct": args.tts_instruct,
-                "tts_ref_audio": args.tts_ref_audio,
-                "tts_ref_text": args.tts_ref_text,
-                "tts_x_vector_only_mode": args.tts_x_vector_only_mode,
-                "tts_pass_token_ids": args.tts_pass_token_ids,
-            },
-        },
-        limit_mm_per_prompt={"audio": 1, "video": 1},
-    )
+def build_query(args, asr_config: ModelConfig) -> dict:
+    uses_glmasr = asr_config.hf_config.model_type == "glmasr"
+    audio, sample_rate = _load_audio(args.audio_path, None if uses_glmasr else args.sampling_rate)
+    if uses_glmasr:
+        from vllm_omni.model_executor.models.glmasr.prompt import build_glmasr_prompt
+
+        prompt = dict(build_glmasr_prompt(asr_config, audio, sample_rate))
+    else:
+        prompt = {
+            "prompt": (
+                "<|im_start|>user\n"
+                "<|audio_start|><|audio_pad|><|audio_end|>"
+                "Please transcribe this speech and use the video context to decide whether a reply is needed.<|im_end|>\n"
+                "<|im_start|>assistant\n"
+            ),
+            "multi_modal_data": {"audio": (audio, sample_rate)},
+        }
+    prompt["additional_information"] = {
+        "deferred_multi_modal_data": {"video": _load_video(args.video_path, args.num_frames)},
+        "aura_system_prompt": args.aura_system_prompt,
+        "tts_task_type": args.tts_task_type,
+        "tts_language": args.tts_language,
+        "tts_speaker": args.tts_speaker,
+        "tts_instruct": args.tts_instruct,
+        "tts_ref_audio": args.tts_ref_audio,
+        "tts_ref_text": args.tts_ref_text,
+        "tts_x_vector_only_mode": args.tts_x_vector_only_mode,
+        "tts_pass_token_ids": args.tts_pass_token_ids,
+    }
+    return prompt
 
 
 def build_sampling_params() -> list[SamplingParams]:
@@ -162,19 +157,13 @@ def main(args) -> None:
     print("=" * 20, "\n", f"vllm version: {vllm.__version__}", "\n", "=" * 20)
     os.makedirs(args.output_dir, exist_ok=True)
 
-    query = build_query(args)
-    prompts = [query.inputs for _ in range(args.num_prompts)]
-    if args.modalities:
-        modalities = [item.strip() for item in args.modalities.split(",") if item.strip()]
-        for prompt in prompts:
-            prompt["modalities"] = modalities
-
-    omni_kwargs = vars(args).copy()
-    omni_kwargs["model"] = args.model
-    omni = Omni(**omni_kwargs)
-    sampling_params_list = build_sampling_params()[: omni.num_stages]
-
+    omni = Omni(**vars(args))
     try:
+        prompt = build_query(args, omni.engine.stage_vllm_configs[0].model_config)
+        if args.modalities:
+            prompt["modalities"] = [item.strip() for item in args.modalities.split(",") if item.strip()]
+        prompts = [prompt for _ in range(args.num_prompts)]
+        sampling_params_list = build_sampling_params()[: omni.num_stages]
         for stage_outputs in omni.generate(prompts, sampling_params_list):
             save_stage_output(stage_outputs, args.output_dir)
     finally:

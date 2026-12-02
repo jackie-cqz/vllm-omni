@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
 
 
 class _OrchestratorPlugin:
-    """Satisfies ``configure_async_chunk`` without a full duplex plugin."""
+    configure_entry_model = DuplexModelPlugin.configure_entry_model
 
     def configure_async_chunk(self, *, enabled: bool) -> None:
         del enabled
@@ -335,6 +335,7 @@ def test_duplex_runtime_uses_tokenizer_owner_model_config(monkeypatch):
     monkeypatch.setattr("vllm_omni.engine.duplex_orchestrator.DuplexOrchestrator", create)
     assert engine._create_orchestrator() is orchestrator
     assert received["model_config"] is configs[1]
+    assert engine.plugin._entry_model_config is configs[0]
     assert received["frontend_count"] == 1
     assert received["frontend_index"] == 0
 

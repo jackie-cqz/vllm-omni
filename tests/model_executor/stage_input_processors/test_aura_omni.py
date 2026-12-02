@@ -15,6 +15,7 @@ from vllm_omni.model_executor.stage_input_processors.aura_omni import (
     _normalize_asr_transcript,
     asr2aura,
     aura2tts,
+    glmasr2aura,
 )
 
 pytestmark = [pytest.mark.core_model, pytest.mark.cpu]
@@ -47,6 +48,16 @@ def test_asr2aura_carries_video_payload_and_transcript():
     assert "<|video_pad|>" in next_input["prompt"]
     assert "What is happening now?" in next_input["prompt"]
     assert next_input["prompt"].startswith("<|im_start|>system\nsystem")
+
+
+@pytest.mark.parametrize("is_speech", [True, False])
+def test_glmasr2aura_preserves_spoken_text_and_discards_pad_transcript(is_speech):
+    text = "Language models  hear <asr_text> literally."
+    source = _source_delta_final_output(text)
+    prompt = {"additional_information": {"is_speech": is_speech, "deferred_multi_modal_data": {"video": ["frames"]}}}
+    [next_input] = glmasr2aura([source], prompt)
+    assert (text in next_input["prompt"]) is is_speech
+    assert next_input["multi_modal_data"] == {"video": ["frames"]}
 
 
 def test_asr2aura_drops_audio_before_qwen3_vl_stage():

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
-"""Turn-commit JoyAI observations with optional Qwen3-ASR speech input."""
+"""Turn-commit JoyAI observations with optional ASR speech input."""
 
 from __future__ import annotations
 
@@ -117,6 +117,7 @@ class JoyAIDuplexPlugin(DuplexModelPlugin):
     supports_auxiliary_requests = True
     joyai_stage_id = 0
     asr_stage_id: int | None = None
+    _uses_glmasr: bool = False
     audio_stage_id = 2
     #: Accepted delegation results are session state: a client ``session.update``
     #: must not be able to inject or drop them through ``extra_body``.
@@ -151,6 +152,10 @@ class JoyAIDuplexPlugin(DuplexModelPlugin):
         stages = {stage.model_stage: stage.stage_id for stage in pipeline_config.stages}
         self.joyai_stage_id = stages["joyvl"]
         self.asr_stage_id = stages.get("asr")
+        self._uses_glmasr = any(
+            stage.model_stage == "asr" and stage.model_arch == "GlmAsrForConditionalGeneration"
+            for stage in pipeline_config.stages
+        )
         self.audio_stage_id = stages["code2wav"]
         self.data_plane.joyai_stage_id = self.joyai_stage_id
         self.data_plane.audio_stage_id = self.audio_stage_id
@@ -1490,11 +1495,18 @@ class JoyAIDuplexPlugin(DuplexModelPlugin):
             prompt_data["additional_information"]["joyai_delegation_context"] = results_block
         if payload.get("realtime_item_id"):
             prompt_data["additional_information"]["realtime_item_id"] = payload["realtime_item_id"]
-        prompt_data["prompt"] = (
-            "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>"
-            "Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n"
-        )
-        prompt_data["multi_modal_data"] = {"audio": (audio, 16000)}
+        if self._uses_glmasr:
+            from vllm_omni.model_executor.models.glmasr.prompt import build_glmasr_prompt
+
+            if self._entry_model_config is None:
+                raise DuplexRuntimeConfigError("GLM-ASR requires its entry-stage model configuration")
+            prompt_data.update(build_glmasr_prompt(self._entry_model_config, audio, 16000))
+        else:
+            prompt_data["prompt"] = (
+                "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>"
+                "Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n"
+            )
+            prompt_data["multi_modal_data"] = {"audio": (audio, 16000)}
         if rendered_call_ids:
             prompt_data["_joyai_delegation_displayed"] = rendered_call_ids
         return DuplexAppendPlan(prompt=prompt_data)
@@ -1502,7 +1514,10 @@ class JoyAIDuplexPlugin(DuplexModelPlugin):
     def user_transcript(self, *, stage_id: int, output: object, prompt: object, finished: bool) -> str | None:
         if stage_id != self.asr_stage_id or not finished or not getattr(output, "outputs", None):
             return None
-        return _clean_qwen3_asr_transcript(_extract_completed_action_text(output)) or None
+        transcript = _extract_completed_action_text(output)
+        if not self._uses_glmasr:
+            transcript = _clean_qwen3_asr_transcript(transcript)
+        return transcript or None
 
     def decide_output(
         self,

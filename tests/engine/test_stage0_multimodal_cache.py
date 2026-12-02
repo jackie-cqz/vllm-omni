@@ -91,6 +91,7 @@ def test_rendered_audio_reaches_each_replica(frontend, mocker, cache_type, num_r
         live_num_replicas=num_replicas,
     )
     engine = object.__new__(AsyncOmniEngine)
+    engine.pipeline_config = None
     engine.stage_configs = []
     engine.single_stage_mode = distributed
     engine._runtime = mocker.Mock(spec=StageRuntime, stage_pools=[pool], stage_metadata=[make_stage_metadata()])

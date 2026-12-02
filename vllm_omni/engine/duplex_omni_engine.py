@@ -118,6 +118,8 @@ class DuplexOmniEngine(AsyncOmniEngine):
         model_stage_id = next((stage.stage_id for stage in pipeline_config.stages if stage.owns_tokenizer), 0)
         stage_vllm_config = self.stage_pools[model_stage_id].stage_vllm_config if self.stage_pools else None
         model_config = getattr(stage_vllm_config, "model_config", None)
+        entry_config = self.stage_pools[0].stage_vllm_config if self.stage_pools else None
+        self.plugin.configure_entry_model(getattr(entry_config, "model_config", None))
         client_config = self._client_config or {}
         orchestrator = DuplexOrchestrator(
             plugin=self.plugin,

@@ -1221,7 +1221,8 @@ async def test_async_chunk_prewarms_after_the_entry_stage(orchestrator_factory) 
 
 
 @pytest.mark.asyncio
-async def test_replicated_stage1_keys_mm_cache_per_receiving_replica() -> None:
+@pytest.mark.parametrize("forwarded_text", [{"prompt": "describe"}, {"prompt_token_ids": [1, 2, 3]}])
+async def test_replicated_stage1_keys_mm_cache_per_receiving_replica(forwarded_text) -> None:
     """The same image reaching a replicated stage 1 by either path is keyed per receiving
     replica; binding fails while no replica is serviceable and is skipped without a sender cache."""
     orchestrator = object.__new__(Orchestrator)
@@ -1247,7 +1248,7 @@ async def test_replicated_stage1_keys_mm_cache_per_receiving_replica() -> None:
     )
     orchestrator.request_states = {"req-bypass": req_state, "req-forwarded": req_state}
     bypass_prompt = {"prompt_token_ids": [1, 2, 3], "multi_modal_data": {"image": ["frame-0"]}}
-    forwarded_prompt = {"prompt": "describe", "multi_modal_data": {"image": ["frame-0"]}}
+    forwarded_prompt = {**forwarded_text, "multi_modal_data": {"image": ["frame-0"]}}
     await orchestrator._build_entry_stage_request(
         "req-bypass",
         1,

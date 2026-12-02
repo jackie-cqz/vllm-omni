@@ -29,6 +29,12 @@ CUDA graphs, up to 16 sessions). All four stages select Model Runner V2
 `WAITING_FOR_CHUNK`; Stage2→3 keep deploy-level `async_chunk: true` for codec
 handoff.
 
+The optional `aura_omni_v2_glmasr.yaml` profile selects GLM-ASR-Nano-2512
+for Stage0. Speech commits and tool-followup pads use the deployed ASR
+checkpoint's transcription prompt. The Stage1 bridge and Realtime transcript
+events retain GLM's plain text, including literal language prefixes. Vision
+and tool-followup pads are excluded from the user transcript.
+
 ## Supported scope
 
 - Push-to-talk speech plus video frames, and vision-only commits (frames with

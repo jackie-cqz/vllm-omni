@@ -269,12 +269,13 @@ def test_needs_multistage_multimodal_split_detects_aura_handoff(serving_chat):
     assert serving_chat._needs_multistage_multimodal_split() is True
 
 
-def test_joyai_asr_profile_bypasses_asr_without_audio(serving_chat):
+@pytest.mark.parametrize("asr_name", ["joyai_vl_interaction_asr", "joyai_vl_interaction_glmasr"])
+def test_joyai_asr_profile_bypasses_asr_without_audio(serving_chat, asr_name):
+    from vllm_omni.config.pipeline_registry import OMNI_PIPELINES
     from vllm_omni.entrypoints.async_omni import AsyncOmni
-    from vllm_omni.model_executor.models.joyai_vl_interaction.pipeline import JOYAI_VL_INTERACTION_ASR_PIPELINE
 
     engine_client = object.__new__(AsyncOmni)
-    engine_client.engine = SimpleNamespace(stage_configs=list(JOYAI_VL_INTERACTION_ASR_PIPELINE.stages))
+    engine_client.engine = SimpleNamespace(stage_configs=list(OMNI_PIPELINES[asr_name].stages))
     serving_chat.engine_client = engine_client
     image = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc"}}
     audio = {"type": "input_audio", "input_audio": {"data": "abc", "format": "wav"}}
@@ -283,12 +284,57 @@ def test_joyai_asr_profile_bypasses_asr_without_audio(serving_chat):
         modalities = serving_chat._input_modalities([{"role": "user", "content": content}])
         return engine_client.resolve_entry_stage_id(modalities)
 
-    # Audio enters at Qwen3-ASR, which defers the image/video parts to JoyAI.
+    # Audio enters at ASR, which defers the image/video parts to JoyAI.
     assert entry_stage_id([audio, image]) == 0
     assert serving_chat._deferred_multimodal_modalities() == {"image", "video"}
     # Without audio the request enters at JoyAI directly.
     assert entry_stage_id([image]) == 1
     assert entry_stage_id("What happened?") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_type", "explicit_text", "default_expected"),
+    [("glmasr", False, True), ("glmasr", True, False), ("qwen3_asr", False, False)],
+)
+async def test_joyai_mixed_turn_renders_asr_and_keeps_original_image(
+    serving_chat, mocker, model_type, explicit_text, default_expected
+):
+    from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
+
+    from vllm_omni.model_executor.models.joyai_vl_interaction.pipeline import JOYAI_VL_INTERACTION_ASR_PIPELINE
+
+    serving_chat.engine_client = SimpleNamespace(stage_configs=list(JOYAI_VL_INTERACTION_ASR_PIPELINE.stages))
+    serving_chat.model_config = SimpleNamespace(allowed_local_media_path="", allowed_media_domains=None)
+    mocker.patch.object(serving_chat, "_get_supported_speakers", return_value=[])
+    frame = Image.new("RGB", (8, 8), color="blue")
+    mocker.patch.object(
+        serving_chat, "_materialize_deferred_multimodal_parts", new=mocker.AsyncMock(return_value=[frame])
+    )
+    renderer = mocker.Mock()
+    renderer.model_config.multimodal_config = None
+    renderer.model_config.hf_config.model_type = model_type
+    renderer.model_config.max_model_len = 8192
+    renderer.tokenizer = None
+    renderer.render_chat_async = mocker.AsyncMock(return_value=([[]], [{}]))
+    audio = {"type": "input_audio", "input_audio": {"data": "abc", "format": "wav"}}
+    image = {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,abc"}}
+    text = {"type": "text", "text": "Transcribe without punctuation."}
+    content = [audio, image, text] if explicit_text else [audio, image]
+    request = ChatCompletionRequest(messages=[{"role": "user", "content": content}])
+
+    _, (engine_prompt,) = await serving_chat._preprocess_chat(
+        request, request.messages, None, "auto", renderer=renderer
+    )
+
+    default = {"type": "text", "text": "can you transcribe the speech into a written format?"}
+    expected_content = [audio, text] if explicit_text else [audio]
+    if default_expected:
+        expected_content.append(default)
+    rendered_turn = renderer.render_chat_async.call_args.args[0][0][0]
+    assert rendered_turn["content"] == expected_content
+    assert engine_prompt["additional_information"]["deferred_multi_modal_data"]["image"][0] is frame
+    assert request.messages[0]["content"] == content
 
 
 def test_build_multistage_generation_inputs_multi_image_emits_n_img_placeholders(serving_chat):

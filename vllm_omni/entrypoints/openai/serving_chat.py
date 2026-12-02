@@ -1126,8 +1126,10 @@ class OmniOpenAIServingChat(OpenAIServingChat, AudioMixin):
                 tokenize=isinstance(renderer.tokenizer, MistralTokenizer),
             ),
         )
-        tok_params = request.build_tok_params(self.model_config)
-        mm_config = self.model_config.multimodal_config
+        # The ASR entry stage can have a different context budget and audio
+        # processor from the comprehension stage exposed as the served model.
+        tok_params = request.build_tok_params(renderer.model_config)
+        mm_config = renderer.model_config.multimodal_config
         chat_params = request.build_chat_params(
             default_template,
             default_template_content_format,
@@ -1156,6 +1158,9 @@ class OmniOpenAIServingChat(OpenAIServingChat, AudioMixin):
                 messages,
                 request,
             )
+            hf_config = getattr(renderer.model_config, "hf_config", None)
+            if getattr(hf_config, "model_type", None) == "glmasr":
+                messages = self._add_glmasr_transcription_instruction(messages)
 
         render_chat = partial(self._render_chat_deferred, renderer) if entry_stage_id else renderer.render_chat_async
         (conversation,), (engine_prompt,) = await render_chat(
@@ -1253,6 +1258,29 @@ class OmniOpenAIServingChat(OpenAIServingChat, AudioMixin):
             for part in message["content"]
             if (modality := self._deferred_multimodal_part(part, {"audio", "image", "video"})[0])
         }
+
+    def _add_glmasr_transcription_instruction(
+        self, messages: list[ChatCompletionMessageParam]
+    ) -> list[ChatCompletionMessageParam]:
+        """Match the upstream speech-to-text task for audio-only user turns."""
+        updated = list(messages)
+        for index, message in enumerate(messages):
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if not isinstance(content, list) or "audio" not in self._input_modalities([message]):
+                continue
+            if any(
+                isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+                and part["text"].strip()
+                for part in content
+            ):
+                continue
+            instruction = {"type": "text", "text": "can you transcribe the speech into a written format?"}
+            updated[index] = cast(ChatCompletionMessageParam, {**message, "content": [*content, instruction]})
+        return updated
 
     @staticmethod
     async def _render_chat_deferred(

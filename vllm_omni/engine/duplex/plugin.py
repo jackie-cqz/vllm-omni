@@ -592,6 +592,11 @@ class DuplexModelPlugin(ABC):
     silence_continuation_sample_rate_hz: int = 16000
     data_plane: DuplexDataPlane
     _pipeline_config: PipelineConfig | None = None
+    _entry_model_config: ModelConfig | None = None
+
+    def configure_entry_model(self, model_config: ModelConfig | None) -> None:
+        """Bind the input stage's resolved checkpoint and tokenizer before session admission."""
+        self._entry_model_config = model_config
 
     def __init__(self, encode_audio: EncodeAudio) -> None:
         # Constructor-only: concrete plugins hand the encoder to their data plane.

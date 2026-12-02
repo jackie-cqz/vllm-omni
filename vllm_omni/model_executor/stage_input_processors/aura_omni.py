@@ -8,6 +8,7 @@ import json
 import math
 import os
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -519,6 +520,8 @@ def asr2aura(
     source_outputs: list[Any],
     prompt: Any = None,
     requires_multimodal_data: bool = True,
+    *,
+    qwen_asr_markup: bool = True,
 ) -> list[dict[str, Any]]:
     """Build AURA Qwen3-VL prompts from ASR transcripts and original video payloads."""
     prompt_by_request_id = _source_prompt_by_request_id(source_outputs, prompt)
@@ -527,7 +530,9 @@ def asr2aura(
         src_prompt = prompt_by_request_id.get(str(getattr(source_output, "request_id", idx)), {})
         additional_info = src_prompt.get("additional_information") or {}
         system_prompt = _first_value(additional_info.get("aura_system_prompt"), DEFAULT_AURA_SYSTEM_PROMPT)
-        transcript = _normalize_asr_transcript(_extract_text(source_output))
+        transcript = _extract_text(source_output)
+        if qwen_asr_markup:
+            transcript = _normalize_asr_transcript(transcript)
         # Vision-follow: placeholder zeros may ASR into noise; trust client is_speech.
         if additional_info.get("is_speech") is False:
             transcript = ""
@@ -916,6 +921,9 @@ def _judge_transcript(source_output: Any, src_prompt: Mapping[str, Any]) -> str:
     if additional_info.get("is_speech") is False:
         return ""
     return _normalize_asr_transcript(_extract_text(source_output))
+
+
+glmasr2aura = partial(asr2aura, qwen_asr_markup=False)
 
 
 # Opt-in ``aura_omni_judged`` pipeline: ASR -> response judge -> AURA.

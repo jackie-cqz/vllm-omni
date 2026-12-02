@@ -28,6 +28,15 @@ python end2end.py \
   --modalities text,audio
 ```
 
+For GLM-ASR-Nano-2512 transcription, select the ASR deployment profile
+from the repository root:
+
+```bash
+python examples/offline_inference/aura_omni/end2end.py \
+  --deploy-config vllm_omni/deploy/aura_omni_glmasr.yaml \
+  --tts-task-type CustomVoice --audio-path /path/to/input.wav --video-path /path/to/video.mp4
+```
+
 Base voice clone mode is the default. It uses the AURA reference audio unless
 you override it:
 
